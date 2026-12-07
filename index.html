@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>CineSub AI — Tổng Hợp & Dịch Phim</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <style>
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .sub-overlay {
+      text-shadow: 0 2px 4px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.85);
+    }
+  </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+
+  <!-- Thanh điều hướng trên cùng -->
+  <header class="sticky top-0 z-40 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 cursor-pointer" onclick="scrollToTop()">
+        <div class="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center font-bold text-white text-sm">AI</div>
+        <span class="font-bold text-lg tracking-tight">CineSub<span class="text-red-500">.</span></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="openModal('quickWatchModal')" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white transition">
+          + Dán Link
+        </button>
+        <button onclick="openModal('addMovieModal')" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-100 transition">
+          + Thêm Phim
+        </button>
+        <button onclick="openModal('settingsModal')" class="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300" title="Cài đặt">
+          ⚙️
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-5 space-y-6">
+
+    <!-- Thanh tìm kiếm & lọc nhanh -->
+    <section class="space-y-3">
+      <div class="relative">
+        <input id="searchInput" type="text" placeholder="Tìm phim trong kho của bạn..."
+          oninput="renderMovies()"
+          class="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-red-500" />
+      </div>
+      <div id="categoryFilters" class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+        <!-- Render bằng JS -->
+      </div>
+    </section>
+
+    <!-- Danh sách phim tổng hợp -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-bold text-zinc-100">Kho Phim Tuyển Chọn</h2>
+        <span id="movieCount" class="text-xs text-zinc-400"></span>
+      </div>
+      <div id="movieGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+        <!-- Render bằng JS -->
+      </div>
+      <div id="emptyState" class="hidden text-center py-12 text-zinc-500 text-sm">
+        Không tìm thấy phim phù hợp. Bấm <b>+ Thêm Phim</b> để bổ sung.
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL 1: TRÌNH PHÁT PHIM & PHỤ ĐỀ -->
+  <div id="playerModal" class="fixed inset-0 z-50 hidden bg-black/95 overflow-y-auto">
+    <div class="max-w-4xl mx-auto min-h-screen flex flex-col">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-zinc-800 sticky top-0 bg-zinc-950/95 z-10">
+        <h3 id="playerTitle" class="font-semibold text-sm truncate pr-4">Đang phát</h3>
+        <button onclick="closePlayer()" class="px-3 py-1 rounded-lg bg-zinc-800 text-xs font-medium">Đóng ✕</button>
+      </div>
+
+      <!-- Khung Video -->
+      <div class="relative w-full bg-black aspect-video flex items-center justify-center overflow-hidden">
+        <video id="videoPlayer" class="w-full h-full hidden" controls playsinline crossorigin="anonymous"></video>
+        <iframe id="iframePlayer" class="w-full h-full hidden" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>
+        <!-- Lớp phụ đề nổi cho chế độ xem inline trên iPhone -->
+        <div id="customSubBox" class="pointer-events-none absolute bottom-12 left-3 right-3 text-center hidden">
+          <span id="customSubText" class="sub-overlay inline-block bg-black/60 px-2.5 py-1 rounded text-white text-sm sm:text-base font-medium leading-snug"></span>
+        </div>
+      </div>
+
+      <!-- Bảng điều khiển phụ đề & Thông tin phim -->
+      <div class="p-4 space-y-4 flex-1 bg-zinc-950">
+        <div id="subtitleControls" class="p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-zinc-200">Phụ đề tiếng Việt / Song ngữ (.srt, .vtt)</span>
+            <span id="subStatus" class="text-[11px] text-zinc-400">Chưa nạp phụ đề</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <label class="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium cursor-pointer">
+              📂 Chọn file sub từ iPhone
+              <input id="subFileInput" type="file" accept=".srt,.vtt,.txt" class="hidden" onchange="handleSubFile(event)" />
+            </label>
+            <button onclick="togglePasteSub()" class="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium">
+              📋 Dán text sub
+            </button>
+            <button onclick="triggerAiTranslatePlaceholder()" class="px-3 py-2 rounded-lg bg-red-600/20 border border-red-500/40 text-red-400 text-xs font-semibold">
+              ✨ Dịch AI (Giai đoạn 2)
+            </button>
+          </div>
+          <div id="pasteSubArea" class="hidden space-y-2 pt-1">
+            <textarea id="rawSubTextarea" rows="4" placeholder="Dán nội dung file .srt hoặc .vtt vào đây..."
+              class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2.5 text-xs text-zinc-200"></textarea>
+            <button onclick="applyPastedSub()" class="px-4 py-1.5 rounded-lg bg-red-600 text-xs font-semibold">Áp dụng phụ đề</button>
+          </div>
+        </div>
+
+        <div id="playerMeta" class="space-y-2">
+          <div class="flex items-center gap-2 text-xs text-zinc-400">
+            <span id="playerYear" class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200"></span>
+            <span id="playerRating" class="text-yellow-400 font-semibold"></span>
+            <span id="playerGenre" class="truncate"></span>
+          </div>
+          <p id="playerOverview" class="text-sm text-zinc-300 leading-relaxed"></p>
+          <div class="pt-2 flex gap-2">
+            <button id="deleteMovieBtn" onclick="deleteCurrentMovie()" class="hidden px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-red-400 text-xs">
+              Xóa khỏi danh sách
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: DÁN LINK XEM NHANH -->
+  <div id="quickWatchModal" class="fixed inset-0 z-50 hidden bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-md bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base">Xem & Dịch trực tiếp từ Link</h3>
+        <button onclick="closeModal('quickWatchModal')" class="text-zinc-400 text-sm">Đóng ✕</button>
+      </div>
+      <div class="space-y-2">
+        <label class="text-xs text-zinc-400">Hỗ trợ link .mp4, .m3u8, YouTube hoặc Bilibili (BV...)</label>
+        <input id="quickUrlInput" type="url" placeholder="https://..."
+          class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm text-white focus:outline-none focus:border-red-500" />
+      </div>
+      <button onclick="playQuickLink()" class="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 font-semibold text-sm text-white">
+        Mở trình phát ngay
+      </button>
+    </div>
+  </div>
+
+  <!-- MODAL 3: THÊM PHIM MỚI (KẾT NỐI TMDB) -->
+  <div id="addMovieModal" class="fixed inset-0 z-50 hidden bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base">Thêm phim lên web</h3>
+        <button onclick="closeModal('addMovieModal')" class="text-zinc-400 text-sm">Đóng ✕</button>
+      </div>
+
+      <!-- Tìm nhanh từ TMDB -->
+      <div class="p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
+        <label class="text-xs font-semibold text-zinc-300">Tự động kéo thông tin từ TMDB</label>
+        <div class="flex gap-2">
+          <input id="tmdbQuery" type="text" placeholder="Nhập tên phim (VD: Interstellar)..."
+            class="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white" />
+          <button onclick="searchTMDB()" class="px-3.5 py-2 rounded-lg bg-blue-600 text-xs font-semibold text-white">Tìm</button>
+        </div>
+        <div id="tmdbResults" class="space-y-2 max-h-44 overflow-y-auto"></div>
+      </div>
+
+      <!-- Form thông tin phim -->
+      <div class="space-y-3">
+        <input id="mTitle" type="text" placeholder="Tên phim *" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+        <input id="mUrl" type="url" placeholder="Link nguồn phim (.mp4, .m3u8, YouTube, Bilibili) *" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="mGenre" type="text" placeholder="Thể loại (VD: Hành động)" class="bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+          <input id="mYear" type="text" placeholder="Năm (VD: 2024)" class="bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+        </div>
+        <input id="mPoster" type="url" placeholder="Link ảnh Poster (tự điền khi chọn từ TMDB)" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+        <input id="mRating" type="text" placeholder="Điểm đánh giá (VD: 8.5)" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm" />
+        <textarea id="mOverview" rows="3" placeholder="Tóm tắt nội dung phim..." class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm"></textarea>
+        <button onclick="saveNewMovie()" class="w-full py-3 rounded-xl bg-red-600 font-semibold text-sm text-white">Lưu phim vào kho</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: CÀI ĐẶT API & XUẤT DỮ LIỆU -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-md bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base">Cài đặt hệ thống</h3>
+        <button onclick="closeModal('settingsModal')" class="text-zinc-400 text-sm">Đóng ✕</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">TMDB API Key (v3)</label>
+          <input id="tmdbKeyInput" type="text" placeholder="Dán TMDB API Key tại đây..."
+            class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-xs text-white" />
+        </div>
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">Cloudflare Worker URL (Dành cho Giai đoạn 2)</label>
+          <input id="workerUrlInput" type="url" placeholder="https://sub-worker.yourname.workers.dev"
+            class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-xs text-white" />
+        </div>
+        <button onclick="saveSettings()" class="w-full py-2.5 rounded-xl bg-red-600 font-semibold text-sm">Lưu cài đặt</button>
+        <hr class="border-zinc-800" />
+        <div class="space-y-2">
+          <p class="text-xs text-zinc-400">Xuất danh sách phim hiện tại để dán vào mảng <code class="text-zinc-200">DEFAULT_MOVIES</code> trên GitHub cho mọi người cùng thấy:</p>
+          <button onclick="exportMoviesJSON()" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold">
+            📋 Copy toàn bộ JSON kho phim
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // DỮ LIỆU PHIM MẪU (Cập nhật trực tiếp tại đây trên GitHub)
+    // ==========================================
+    const DEFAULT_MOVIES = [
+      {
+        id: "demo-1",
+        title: "Big Buck Bunny (Demo MP4)",
+        year: "2008",
+        genre: "Hoạt hình",
+        rating: "8.2",
+        poster: "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg?x11217",
+        overview: "Phim hoạt hình mã nguồn mở dùng để kiểm thử phát trực tiếp định dạng MP4 và nạp phụ đề tiếng Việt trên iPhone.",
+        url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+      },
+      {
+        id: "demo-2",
+        title: "Demo Stream HLS (.m3u8)",
+        year: "2024",
+        genre: "Hành động",
+        rating: "8.8",
+        poster: "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=500&q=80",
+        overview: "Luồng phát trực tuyến chuẩn HLS (.m3u8) tương thích mượt mà với trình phát gốc của Safari trên iOS.",
+        url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+      },
+      {
+        id: "demo-3",
+        title: "Interstellar — Trailer (YouTube)",
+        year: "2014",
+        genre: "Khoa học viễn tưởng",
+        rating: "8.7",
+        poster: "https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
+        overview: "Ví dụ nhúng trực tiếp nguồn video từ YouTube vào giao diện web tổng hợp phim.",
+        url: "https://www.youtube.com/watch?v=zSWdZVtXT7E"
+      }
+    ];
+
+    let movies = [];
+    let selectedGenre = "Tất cả";
+    let hlsInstance = null;
+    let parsedSubCues = [];
+    let currentMovieId = null;
+    let activeTrackUrl = null;
+
+    // Khởi tạo ứng dụng
+    function init() {
+      const saved = localStorage.getItem("cinesub_movies");
+      movies = saved ? JSON.parse(saved) : [...DEFAULT_MOVIES];
+      document.getElementById("tmdbKeyInput").value = localStorage.getItem("cinesub_tmdb_key") || "";
+      document.getElementById("workerUrlInput").value = localStorage.getItem("cinesub_worker_url") || "";
+      renderCategories();
+      renderMovies();
+    }
+
+    function escapeHTML(str = "") {
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function renderCategories() {
+      const genres = ["Tất cả", ...new Set(movies.map(m => m.genre).filter(Boolean))];
+      const container = document.getElementById("categoryFilters");
+      container.innerHTML = genres.map(g => `
+        <button onclick="setGenre('${escapeHTML(g)}')"
+          class="whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-medium transition ${
+            selectedGenre === g ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+          }">${escapeHTML(g)}</button>
+      `).join("");
+    }
+
+    function setGenre(g) {
+      selectedGenre = g;
+      renderCategories();
+      renderMovies();
+    }
+
+    function renderMovies() {
+      const keyword = document.getElementById("searchInput").value.trim().toLowerCase();
+      const filtered = movies.filter(m => {
+        const matchGenre = selectedGenre === "Tất cả" || m.genre === selectedGenre;
+        const matchKey = !keyword || (m.title || "").toLowerCase().includes(keyword) || (m.genre || "").toLowerCase().includes(keyword);
+        return matchGenre && matchKey;
+      });
+
+      document.getElementById("movieCount").textContent = `${filtered.length} phim`;
+      const grid = document.getElementById("movieGrid");
+      const empty = document.getElementById("emptyState");
+
+      if (!filtered.length) {
+        grid.innerHTML = "";
+        empty.classList.remove("hidden");
+        return;
+      }
+      empty.classList.add("hidden");
+
+      grid.innerHTML = filtered.map(m => `
+        <article onclick="openMovie('${escapeHTML(m.id)}')" class="group cursor-pointer space-y-2">
+          <div class="relative aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800">
+            <img src="${escapeHTML(m.poster || 'https://placehold.co/400x600/18181b/71717a?text=No+Poster')}"
+                 alt="${escapeHTML(m.title)}" loading="lazy"
+                 class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+            ${m.rating ? `<span class="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-yellow-400 text-[11px] font-bold">★ ${escapeHTML(m.rating)}</span>` : ""}
+            <span class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/75 text-zinc-200 text-[10px]">${escapeHTML(m.year || "")}</span>
+          </div>
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-100 line-clamp-1">${escapeHTML(m.title)}</h3>
+            <p class="text-xs text-zinc-400 line-clamp-1">${escapeHTML(m.genre || "Khác")}</p>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    // Phân loại và nhúng nguồn video
+    function detectVideoSource(url) {
+      const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+      if (ytMatch) {
+        return { type: "iframe", src: `https://www.youtube.com/embed/${ytMatch[1]}?playsinline=1&rel=0` };
+      }
+      const biliMatch = url.match(/(BV[a-zA-Z0-9]+)/);
+      if (biliMatch) {
+        return { type: "iframe", src: `https://player.bilibili.com/player.html?bvid=${biliMatch[1]}&high_quality=1&danmaku=0` };
+      }
+      if (url.includes(".m3u8")) {
+        return { type: "hls", src: url };
+      }
+      return { type: "direct", src: url };
+    }
+
+    function openMovie(id) {
+      const movie = movies.find(m => m.id === id);
+      if (!movie) return;
+      currentMovieId = id;
+      launchPlayer(movie, true);
+    }
+
+    function playQuickLink() {
+      const url = document.getElementById("quickUrlInput").value.trim();
+      if (!url) return alert("Vui lòng dán link video.");
+      closeModal("quickWatchModal");
+      currentMovieId = null;
+      launchPlayer({
+        title: "Phát từ Link trực tiếp",
+        year: "Live",
+        genre: "Link ngoài",
+        rating: "",
+        overview: `Nguồn: ${url}`,
+        url
+      }, false);
+    }
+
+    function launchPlayer(movie, canDelete) {
+      resetPlayer();
+      document.getElementById("playerTitle").textContent = movie.title;
+      document.getElementById("playerYear").textContent = movie.year || "N/A";
+      document.getElementById("playerRating").textContent = movie.rating ? `★ ${movie.rating}` : "";
+      document.getElementById("playerGenre").textContent = movie.genre || "";
+      document.getElementById("playerOverview").textContent = movie.overview || "";
+      document.getElementById("deleteMovieBtn").classList.toggle("hidden", !canDelete);
+
+      const source = detectVideoSource(movie.url);
+      const video = document.getElementById("videoPlayer");
+      const iframe = document.getElementById("iframePlayer");
+      const subControls = document.getElementById("subtitleControls");
+
+      if (source.type === "iframe") {
+        iframe.src = source.src;
+        iframe.classList.remove("hidden");
+        subControls.classList.add("opacity-60");
+        document.getElementById("subStatus").textContent = "Nhúng iframe (cần Giai đoạn 2 để tách luồng & dịch)";
+      } else {
+        video.classList.remove("hidden");
+        subControls.classList.remove("opacity-60");
+        document.getElementById("subStatus").textContent = "Sẵn sàng nạp .srt / .vtt";
+
+        if (source.type === "hls") {
+          if (video.canPlayType("application/vnd.apple.mpegurl")) {
+            video.src = source.src;
+          } else if (window.Hls && Hls.isSupported()) {
+            hlsInstance = new Hls();
+            hlsInstance.loadSource(source.src);
+            hlsInstance.attachMedia(video);
+          }
+        } else {
+          video.src = source.src;
+        }
+      }
+
+      document.getElementById("playerModal").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+    }
+
+    function resetPlayer() {
+      const video = document.getElementById("videoPlayer");
+      const iframe = document.getElementById("iframePlayer");
+      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+      video.pause();
+      video.removeAttribute("src");
+      video.innerHTML = "";
+      video.load();
+      video.classList.add("hidden");
+      iframe.src = "";
+      iframe.classList.add("hidden");
+      parsedSubCues = [];
+      document.getElementById("customSubBox").classList.add("hidden");
+      document.getElementById("customSubText").innerHTML = "";
+      if (activeTrackUrl) { URL.revokeObjectURL(activeTrackUrl); activeTrackUrl = null; }
+    }
+
+    function closePlayer() {
+      resetPlayer();
+      document.getElementById("playerModal").classList.add("hidden");
+      document.body.style.overflow = "";
+    }
+
+    // Xử lý phụ đề (.srt / .vtt) tương thích iPhone
+    function handleSubFile(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => loadSubtitleContent(ev.target.result, file.name);
+      reader.readAsText(file, "UTF-8");
+      e.target.value = "";
+    }
+
+    function togglePasteSub() {
+      document.getElementById("pasteSubArea").classList.toggle("hidden");
+    }
+
+    function applyPastedSub() {
+      const raw = document.getElementById("rawSubTextarea").value.trim();
+      if (!raw) return;
+      loadSubtitleContent(raw, "Phụ đề đã dán");
+      document.getElementById("pasteSubArea").classList.add("hidden");
+    }
+
+    function parseTimestamp(ts) {
+      const parts = ts.trim().replace(",", ".").split(":").map(Number);
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      return 0;
+    }
+
+    function loadSubtitleContent(rawText, label) {
+      const normalized = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      const vttBody = normalized
+        .replace(/^WEBVTT[^\n]*\n+/, "")
+        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+
+      // Parse cho lớp hiển thị nổi (chế độ inline iOS)
+      parsedSubCues = [];
+      const blocks = vttBody.split(/\n{2,}/);
+      for (const block of blocks) {
+        const lines = block.trim().split("\n");
+        const timeIdx = lines.findIndex(l => l.includes("-->"));
+        if (timeIdx === -1) continue;
+        const [startStr, endStr] = lines[timeIdx].split("-->").map(s => s.trim().split(" ")[0]);
+        const text = lines.slice(timeIdx + 1).join("\n").trim();
+        if (text) {
+          parsedSubCues.push({ start: parseTimestamp(startStr), end: parseTimestamp(endStr), text });
+        }
+      }
+
+      // Gắn thêm <track> để hiển thị khi bấm Fullscreen trên Safari iOS
+      const video = document.getElementById("videoPlayer");
+      video.innerHTML = "";
+      if (activeTrackUrl) URL.revokeObjectURL(activeTrackUrl);
+      const blob = new Blob(["WEBVTT\n\n" + vttBody], { type: "text/vtt;charset=utf-8" });
+      activeTrackUrl = URL.createObjectURL(blob);
+
+      const track = document.createElement("track");
+      track.kind = "subtitles";
+      track.label = "Tiếng Việt";
+      track.srclang = "vi";
+      track.src = activeTrackUrl;
+      track.default = true;
+      video.appendChild(track);
+      if (video.textTracks && video.textTracks[0]) {
+        video.textTracks[0].mode = "hidden"; // Dùng custom overlay khi inline để tránh trùng 2 dòng
+      }
+
+      document.getElementById("subStatus").textContent = `Đã nạp: ${label} (${parsedSubCues.length} dòng)`;
+    }
+
+    // Đồng bộ phụ đề nổi theo thời gian video
+    document.getElementById("videoPlayer").addEventListener("timeupdate", function () {
+      if (!parsedSubCues.length) return;
+      const t = this.currentTime;
+      const cue = parsedSubCues.find(c => t >= c.start && t <= c.end);
+      const box = document.getElementById("customSubBox");
+      const textEl = document.getElementById("customSubText");
+      if (cue) {
+        textEl.innerHTML = escapeHTML(cue.text).replace(/\n/g, "<br>");
+        box.classList.remove("hidden");
+      } else {
+        box.classList.add("hidden");
+      }
+    });
+
+    // Chuyển sang track native khi vào chế độ Fullscreen trên iOS Safari
+    document.getElementById("videoPlayer").addEventListener("webkitbeginfullscreen", function () {
+      if (this.textTracks && this.textTracks[0]) this.textTracks[0].mode = "showing";
+    });
+    document.getElementById("videoPlayer").addEventListener("webkitendfullscreen", function () {
+      if (this.textTracks && this.textTracks[0]) this.textTracks[0].mode = "hidden";
+    });
+
+    function triggerAiTranslatePlaceholder() {
+      const workerUrl = localStorage.getItem("cinesub_worker_url");
+      if (!workerUrl) {
+        alert("Tính năng tự động trích xuất & dịch phụ đề AI sẽ được kết nối qua Cloudflare Worker ở Giai đoạn 2.");
+      } else {
+        alert(`Đã sẵn sàng gọi Worker tại: ${workerUrl}`);
+      }
+    }
+
+    // Tìm phim qua TMDB API
+    async function searchTMDB() {
+      const apiKey = localStorage.getItem("cinesub_tmdb_key");
+      const query = document.getElementById("tmdbQuery").value.trim();
+      const box = document.getElementById("tmdbResults");
+      if (!apiKey) {
+        alert("Bạn hãy bấm biểu tượng ⚙️ để nhập TMDB API Key trước nhé.");
+        return;
+      }
+      if (!query) return;
+      box.innerHTML = `<p class="text-xs text-zinc-400">Đang tìm trên TMDB...</p>`;
+      try {
+        const res = await fetch(`https://api.themoviedb.org/3/search/movie?api_key=${encodeURIComponent(apiKey)}&language=vi-VN&query=${encodeURIComponent(query)}`);
+        const data = await res.json();
+        if (!data.results || !data.results.length) {
+          box.innerHTML = `<p class="text-xs text-zinc-500">Không tìm thấy kết quả.</p>`;
+          return;
+        }
+        box.innerHTML = data.results.slice(0, 5).map(item => `
+          <div onclick='fillFromTMDB(${JSON.stringify(item).replace(/'/g, "&#39;")})'
+               class="flex items-center gap-2.5 p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 cursor-pointer border border-zinc-800">
+            <img src="${item.poster_path ? 'https://image.tmdb.org/t/p/w92' + item.poster_path : 'https://placehold.co/46x69'}" class="w-9 h-12 object-cover rounded" />
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-semibold truncate">${escapeHTML(item.title)}</div>
+              <div class="text-[11px] text-zinc-400">${(item.release_date || "").slice(0,4)} • ★ ${(item.vote_average || 0).toFixed(1)}</div>
+            </div>
+          </div>
+        `).join("");
+      } catch (err) {
+        box.innerHTML = `<p class="text-xs text-red-400">Lỗi kết nối TMDB API.</p>`;
+      }
+    }
+
+    function fillFromTMDB(item) {
+      document.getElementById("mTitle").value = item.title || "";
+      document.getElementById("mYear").value = (item.release_date || "").slice(0, 4);
+      document.getElementById("mRating").value = item.vote_average ? item.vote_average.toFixed(1) : "";
+      document.getElementById("mPoster").value = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : "";
+      document.getElementById("mOverview").value = item.overview || "";
+      document.getElementById("tmdbResults").innerHTML = `<p class="text-xs text-green-400">✓ Đã điền thông tin phim. Giờ hãy dán link nguồn phim bên dưới.</p>`;
+    }
+
+    function saveNewMovie() {
+      const title = document.getElementById("mTitle").value.trim();
+      const url = document.getElementById("mUrl").value.trim();
+      if (!title || !url) return alert("Cần nhập tối thiểu Tên phim và Link nguồn.");
+
+      movies.unshift({
+        id: "m-" + Date.now(),
+        title,
+        url,
+        genre: document.getElementById("mGenre").value.trim() || "Tổng hợp",
+        year: document.getElementById("mYear").value.trim(),
+        poster: document.getElementById("mPoster").value.trim(),
+        rating: document.getElementById("mRating").value.trim(),
+        overview: document.getElementById("mOverview").value.trim()
+      });
+
+      localStorage.setItem("cinesub_movies", JSON.stringify(movies));
+      ["mTitle","mUrl","mGenre","mYear","mPoster","mRating","mOverview","tmdbQuery"].forEach(id => document.getElementById(id).value = "");
+      document.getElementById("tmdbResults").innerHTML = "";
+      closeModal("addMovieModal");
+      renderCategories();
+      renderMovies();
+    }
+
+    function deleteCurrentMovie() {
+      if (!currentMovieId || !confirm("Xóa phim này khỏi danh sách trên máy?")) return;
+      movies = movies.filter(m => m.id !== currentMovieId);
+      localStorage.setItem("cinesub_movies", JSON.stringify(movies));
+      closePlayer();
+      renderCategories();
+      renderMovies();
+    }
+
+    function saveSettings() {
+      localStorage.setItem("cinesub_tmdb_key", document.getElementById("tmdbKeyInput").value.trim());
+      localStorage.setItem("cinesub_worker_url", document.getElementById("workerUrlInput").value.trim());
+      closeModal("settingsModal");
+      alert("Đã lưu cài đặt!");
+    }
+
+    function exportMoviesJSON() {
+      const json = JSON.stringify(movies, null, 2);
+      navigator.clipboard.writeText(json)
+        .then(() => alert("Đã copy JSON kho phim! Bạn có thể dán đè vào biến DEFAULT_MOVIES trên GitHub."))
+        .catch(() => prompt("Copy đoạn JSON dưới đây:", json));
+    }
+
+    function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
+    function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+    function scrollToTop() { window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+    init();
+  </script>
+</body>
+</html>
